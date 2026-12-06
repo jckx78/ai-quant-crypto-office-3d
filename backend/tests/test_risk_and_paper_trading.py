@@ -5,8 +5,9 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.config import Settings
 from app.db import database as db_mod
-from app.db.database import Base
+from app.db.database import Base, prepare_async_db_url
 from app.db.models import SignalDB
 from app.engine import paper_trader as pt_mod
 from app.engine.paper_trader import PaperTradingEngine
@@ -153,3 +154,14 @@ async def test_paper_trading_partial_tps_and_breakeven(tmp_path, monkeypatch) ->
     assert journal.total_realized_pnl_usdt > 20.0
 
     await test_engine.dispose()
+
+
+def test_neon_postgres_url_normalization() -> None:
+    s = Settings(
+        database_url="postgresql://user:pass@ep-test.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+    )
+    assert s.database_url.startswith("postgresql+asyncpg://")
+    cleaned, connect_args = prepare_async_db_url(s.database_url)
+    assert "sslmode" not in cleaned
+    assert "channel_binding" not in cleaned
+    assert connect_args == {"ssl": "require"}
