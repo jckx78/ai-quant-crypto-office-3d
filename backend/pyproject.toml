@@ -1,0 +1,10 @@
+[project]
+name = "ai-quant-crypto-office-backend"
+version = "0.1.0"
+description = "Backend engine for AI Quant Crypto Office 3D"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]

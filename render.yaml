@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: ai-quant-crypto-office-backend
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: BINANCE_REST_BASE_URL
+        value: https://data-api.binance.vision
+      - key: BINANCE_WS_BASE_URL
+        value: wss://data-stream.binance.vision
