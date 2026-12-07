@@ -39,10 +39,16 @@ class BinanceRestClient:
         self.rate_limiter = BinanceRateLimiter(
             max_weight_per_min=self.settings.binance_rate_limit_per_min
         )
-        self._endpoints = [
+        raw_endpoints = [
             self.settings.binance_rest_base_url.rstrip("/"),
             self.settings.binance_rest_fallback_url.rstrip("/"),
+            "https://api4.binance.com",
+            "https://api1.binance.com",
+            "https://api2.binance.com",
+            "https://api3.binance.com",
+            "https://api-gcp.binance.com",
         ]
+        self._endpoints = list(dict.fromkeys(ep for ep in raw_endpoints if ep))
         self._active_endpoint = self._endpoints[0]
         self._client: Optional[httpx.AsyncClient] = None
 
@@ -90,24 +96,40 @@ class BinanceRestClient:
                     resp = await self._client.get(url, params=params)
                     elapsed_ms = (time.perf_counter() - started) * 1000.0
 
-                    await self.rate_limiter.update_from_headers(
-                        resp.headers.get("X-MBX-USED-WEIGHT-1M"),
-                        resp.headers.get("Retry-After"),
-                    )
-
-                    if resp.status_code in (418, 429):
-                        backoff = float(resp.headers.get("Retry-After", 2**attempt))
+                    if resp.status_code in (418, 451):
+                        self.status = MarketDataStatus.DELAYED
+                        self.last_error = (
+                            f"HTTP {resp.status_code} on {endpoint} (IP rate-limited/restricted)"
+                        )
                         logger.warning(
-                            "Binance rate limit hit (%s) on %s; cooling down %.1fs",
+                            "Binance %s returned HTTP %s on %s; switching to next mirror",
+                            endpoint,
                             resp.status_code,
+                            path,
+                        )
+                        break
+
+                    if resp.status_code == 429:
+                        await self.rate_limiter.update_from_headers(
+                            resp.headers.get("X-MBX-USED-WEIGHT-1M"),
+                            resp.headers.get("Retry-After"),
+                        )
+                        backoff = min(float(resp.headers.get("Retry-After", 2**attempt)), 10.0)
+                        logger.warning(
+                            "Binance rate limit hit (429) on %s; cooling down %.1fs",
                             path,
                             backoff,
                         )
                         self.status = MarketDataStatus.DELAYED
-                        self.last_error = f"Rate limited ({resp.status_code})"
+                        self.last_error = "Rate limited (429)"
                         await self.rate_limiter.trigger_cooldown(backoff)
-                        await asyncio.sleep(min(backoff, 10.0))
+                        await asyncio.sleep(backoff)
                         continue
+
+                    await self.rate_limiter.update_from_headers(
+                        resp.headers.get("X-MBX-USED-WEIGHT-1M"),
+                        None,
+                    )
 
                     if resp.status_code >= 500:
                         self.status = MarketDataStatus.DELAYED

@@ -62,11 +62,13 @@ class BinanceRateLimiter:
                     pass
             if retry_after is not None:
                 try:
-                    self._cooldown_until = max(self._cooldown_until, now + float(retry_after))
+                    # Cap cooldown to 15s so an upstream 418 IP-ban Retry-After never freezes startup
+                    delay = min(float(retry_after), 15.0)
+                    self._cooldown_until = max(self._cooldown_until, now + delay)
                 except ValueError:
                     self._cooldown_until = max(self._cooldown_until, now + 5.0)
 
     async def trigger_cooldown(self, seconds: float) -> None:
         async with self._lock:
             now = time.monotonic()
-            self._cooldown_until = max(self._cooldown_until, now + seconds)
+            self._cooldown_until = max(self._cooldown_until, now + min(seconds, 15.0))

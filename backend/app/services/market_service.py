@@ -35,8 +35,9 @@ class MarketDataService:
 
     async def start(self) -> None:
         await self.rest.start()
-        await self.rest.ping()
         await self.ws.start()
+        # Non-blocking background ping so server binds port immediately on cloud hosts
+        asyncio.create_task(self.rest.ping(), name="binance-initial-ping")
 
     async def stop(self) -> None:
         await self.ws.stop()

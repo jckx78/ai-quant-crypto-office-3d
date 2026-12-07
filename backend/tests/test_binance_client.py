@@ -69,11 +69,35 @@ async def test_fallback_endpoint_on_primary_failure() -> None:
 async def test_raises_unavailable_when_all_endpoints_fail() -> None:
     respx.get("https://api.binance.com/api/v3/depth").mock(return_value=Response(503))
     respx.get("https://data-api.binance.vision/api/v3/depth").mock(return_value=Response(503))
+    respx.get("https://api4.binance.com/api/v3/depth").mock(return_value=Response(503))
+    respx.get("https://api1.binance.com/api/v3/depth").mock(return_value=Response(503))
+    respx.get("https://api2.binance.com/api/v3/depth").mock(return_value=Response(503))
+    respx.get("https://api3.binance.com/api/v3/depth").mock(return_value=Response(503))
+    respx.get("https://api-gcp.binance.com/api/v3/depth").mock(return_value=Response(503))
 
     client = BinanceRestClient(_test_settings())
     try:
         with pytest.raises(BinanceDataUnavailableError):
             await client.get_order_book("BTCUSDT", limit=20)
         assert client.status == MarketDataStatus.UNAVAILABLE
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_418_with_huge_retry_after_switches_mirror_immediately() -> None:
+    respx.get("https://api.binance.com/api/v3/ping").mock(
+        return_value=Response(418, headers={"Retry-After": "8273"})
+    )
+    respx.get("https://data-api.binance.vision/api/v3/ping").mock(
+        return_value=Response(200, json={})
+    )
+
+    client = BinanceRestClient(_test_settings())
+    try:
+        ok, _ = await client.ping()
+        assert ok is True
+        assert client.active_endpoint == "https://data-api.binance.vision"
     finally:
         await client.close()
