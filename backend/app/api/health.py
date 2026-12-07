@@ -5,10 +5,20 @@ from fastapi import APIRouter, Request
 from app.models.market import ConnectionStatusResponse
 from app.services.market_service import MarketDataService
 
-router = APIRouter(prefix="/api", tags=["health"])
+router = APIRouter(tags=["health"])
 
 
-@router.get("/health")
+@router.get("/")
+async def root() -> dict:
+    return {
+        "status": "ok",
+        "service": "AI Quant Crypto Office 3D Backend",
+        "health": "/api/health",
+        "docs": "/docs",
+    }
+
+
+@router.get("/api/health")
 async def health_check(request: Request) -> dict:
     service: MarketDataService = request.app.state.market_service
     conn = service.get_connection_status()
@@ -19,7 +29,7 @@ async def health_check(request: Request) -> dict:
     }
 
 
-@router.get("/connection-status", response_model=ConnectionStatusResponse)
+@router.get("/api/connection-status", response_model=ConnectionStatusResponse)
 async def connection_status(request: Request, verify_ping: bool = False) -> ConnectionStatusResponse:
     service: MarketDataService = request.app.state.market_service
     if verify_ping:
