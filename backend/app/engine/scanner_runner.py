@@ -197,7 +197,7 @@ class AutomatedMarketScanner:
                     scan_run_id = scan_run.id
 
                 open_trades_count = await self.paper_trader.count_open_trades()
-                sem = asyncio.Semaphore(5)
+                sem = asyncio.Semaphore(8)
 
                 rows: List[ScannerRow] = []
                 signals_to_save: List[SignalRecord] = []
@@ -266,6 +266,25 @@ class AutomatedMarketScanner:
                         finally:
                             self.progress_completed += 1
                             if self.progress_completed % 5 == 0:
+                                self.latest_rows = sorted(rows, key=lambda r: r.rank)
+                                self.latest_counts = {
+                                    "total_coins_scanned": len(rows),
+                                    "long_signals": sum(
+                                        1 for r in rows if r.signal_direction == SignalDirection.LONG
+                                    ),
+                                    "short_signals": sum(
+                                        1 for r in rows if r.signal_direction == SignalDirection.SHORT
+                                    ),
+                                    "wait_signals": sum(
+                                        1 for r in rows if r.signal_direction == SignalDirection.WAIT
+                                    ),
+                                    "approved_signals": sum(
+                                        1 for r in rows if r.signal_status == SignalStatus.APPROVED
+                                    ),
+                                    "rejected_signals": sum(
+                                        1 for r in rows if r.signal_status == SignalStatus.REJECTED
+                                    ),
+                                }
                                 await self._emit_status()
 
                 await asyncio.gather(*(analyze_pair(p, i) for i, p in enumerate(pairs)))

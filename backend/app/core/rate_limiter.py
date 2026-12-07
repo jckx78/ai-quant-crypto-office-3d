@@ -57,7 +57,8 @@ class BinanceRateLimiter:
             self._reset_if_new_minute(now)
             if used_weight_header is not None:
                 try:
-                    self._used_weight_1m = max(self._used_weight_1m, int(used_weight_header))
+                    # Trust Binance's authoritative 1-minute weight header so minute rollovers reset cleanly
+                    self._used_weight_1m = int(used_weight_header)
                 except ValueError:
                     pass
             if retry_after is not None:

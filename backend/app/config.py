@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     binance_ws_fallback_url: str = "wss://stream.binance.com:9443"
     binance_request_timeout_sec: float = 15.0
     binance_max_retries: int = 3
-    binance_rate_limit_per_min: int = 1000
+    binance_rate_limit_per_min: int = 5500
 
     # Universe & Scanner
     top_pairs_limit: int = Field(default=100, ge=1, le=500)
