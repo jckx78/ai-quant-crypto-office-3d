@@ -105,45 +105,52 @@ export default function HomePage() {
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const loadAllPlatformData = useCallback(async () => {
-    try {
-      const [
-        conn,
-        univ,
-        scanSt,
-        scanRes,
-        sigs,
-        liveAg,
-        agHist,
-        trades,
-        jrn,
-        cfg,
-      ] = await Promise.all([
-        getConnectionStatus(false),
-        getTopUniverse(false),
-        getScannerStatus(),
-        getScannerResults(),
-        listSignals(120),
-        getLiveAgents(),
-        getAgentHistory(100),
-        listPaperTrades(100),
-        getJournalSummary(),
-        getSystemSettings(),
-      ]);
-      setConnStatus(conn);
-      setUniverse(univ);
-      setScannerStatus(scanSt);
-      setScannerRows(scanRes);
-      setSignals(sigs);
-      setAgents(liveAg);
-      setAgentHistory(agHist);
-      setPaperTrades(trades);
-      setJournal(jrn);
-      setSettings(cfg);
-      setBannerError(null);
-    } catch (err) {
+    const results = await Promise.allSettled([
+      getConnectionStatus(false),
+      getTopUniverse(false),
+      getScannerStatus(),
+      getScannerResults(),
+      listSignals(120),
+      getLiveAgents(),
+      getAgentHistory(100),
+      listPaperTrades(100),
+      getJournalSummary(),
+      getSystemSettings(),
+    ]);
+
+    const [
+      conn,
+      univ,
+      scanSt,
+      scanRes,
+      sigs,
+      liveAg,
+      agHist,
+      trades,
+      jrn,
+      cfg,
+    ] = results;
+
+    if (conn.status === "fulfilled") setConnStatus(conn.value);
+    if (univ.status === "fulfilled") setUniverse(univ.value);
+    if (scanSt.status === "fulfilled") setScannerStatus(scanSt.value);
+    if (scanRes.status === "fulfilled") setScannerRows(scanRes.value);
+    if (sigs.status === "fulfilled") setSignals(sigs.value);
+    if (liveAg.status === "fulfilled") setAgents(liveAg.value);
+    if (agHist.status === "fulfilled") setAgentHistory(agHist.value);
+    if (trades.status === "fulfilled") setPaperTrades(trades.value);
+    if (jrn.status === "fulfilled") setJournal(jrn.value);
+    if (cfg.status === "fulfilled") setSettings(cfg.value);
+
+    const firstErr = results.find((r) => r.status === "rejected");
+    if (firstErr && firstErr.status === "rejected") {
       setBannerError(
-        err instanceof Error ? err.message : "Failed to sync with backend API"
+        firstErr.reason instanceof Error
+          ? firstErr.reason.message
+          : "Failed to sync with backend API"
       );
+    } else {
+      setBannerError(null);
     }
   }, []);
 
