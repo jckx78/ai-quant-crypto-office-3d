@@ -68,7 +68,7 @@ async def trigger_scan_now(
     limit: Optional[int] = Query(default=None, ge=1, le=200),
 ) -> dict:
     scanner: AutomatedMarketScanner = request.app.state.scanner
-    if scanner._scan_lock.locked():
+    started = scanner.trigger_scan_background(max_pairs_override=limit)
+    if not started:
         return {"status": "already_scanning"}
-    asyncio.create_task(scanner.run_scan_cycle(max_pairs_override=limit))
     return {"status": "scan_started"}

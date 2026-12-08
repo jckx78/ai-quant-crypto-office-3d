@@ -54,6 +54,7 @@ class AutomatedMarketScanner:
 
         self.state: ScannerState = ScannerState.STOPPED
         self._auto_task: Optional[asyncio.Task[None]] = None
+        self._active_scan_task: Optional[asyncio.Task[Dict[str, object]]] = None
         self._scan_lock = asyncio.Lock()
         self._broadcast: Optional[BroadcastFn] = None
 
@@ -96,6 +97,13 @@ class AutomatedMarketScanner:
 
     async def stop(self) -> None:
         self.state = ScannerState.STOPPED
+        if self._active_scan_task is not None and not self._active_scan_task.done():
+            self._active_scan_task.cancel()
+            try:
+                await self._active_scan_task
+            except asyncio.CancelledError:
+                pass
+            self._active_scan_task = None
         if self._auto_task is not None:
             self._auto_task.cancel()
             try:
@@ -103,7 +111,20 @@ class AutomatedMarketScanner:
             except asyncio.CancelledError:
                 pass
             self._auto_task = None
+        self.current_symbol = None
         await self._emit_status()
+
+    def trigger_scan_background(self, max_pairs_override: Optional[int] = None) -> bool:
+        """Start a background scan if none is currently running."""
+        if self._scan_lock.locked():
+            return False
+        if self._active_scan_task is not None and not self._active_scan_task.done():
+            return False
+        self._active_scan_task = asyncio.create_task(
+            self.run_scan_cycle(max_pairs_override=max_pairs_override),
+            name="quant-manual-scan",
+        )
+        return True
 
     async def pause(self) -> None:
         if self.state in (ScannerState.RUNNING, ScannerState.SCANNING):
@@ -208,59 +229,64 @@ class AutomatedMarketScanner:
                     async with sem:
                         self.current_symbol = pair.symbol
                         try:
-                            primary_kl = await self.market_service.get_klines(
-                                pair.symbol, primary_tf, limit=220
-                            )
-                            confirm_kl = await self.market_service.get_klines(
-                                pair.symbol, confirm_tf, limit=220
-                            )
-                            primary_ind = compute_indicators(
-                                pair.symbol, primary_tf, primary_kl.candles
-                            )
-                            confirm_ind = compute_indicators(
-                                pair.symbol, confirm_tf, confirm_kl.candles
-                            )
-
-                            ctx = AgentContext(
-                                pair=pair,
-                                timeframe=primary_tf,
-                                confirmation_timeframe=confirm_tf,
-                                klines=primary_kl,
-                                confirmation_klines=confirm_kl,
-                                indicators=primary_ind,
-                                confirmation_indicators=confirm_ind,
-                                settings=settings,
-                                open_trades_count=open_trades_count,
-                            )
-
-                            # Emit live 3D office updates on first few pairs & any directional signal
-                            emit_live = idx < 3 or (idx % 10 == 0)
-                            sig = await self.orchestrator.run_pipeline(
-                                ctx,
-                                on_agent_update=self._on_agent_update,
-                                emit_live=emit_live,
-                            )
-                            sig.scan_run_id = scan_run_id
-
-                            price_map[pair.symbol] = primary_ind.close
-                            rows.append(
-                                ScannerRow(
-                                    rank=pair.rank,
-                                    symbol=pair.symbol,
-                                    timeframe=primary_tf,
-                                    last_price=primary_ind.close,
-                                    price_change_pct_24h=pair.price_change_pct_24h,
-                                    quote_volume_24h=pair.quote_volume_24h,
-                                    trend=ctx.regime,
-                                    rsi=primary_ind.rsi,
-                                    adx=primary_ind.adx,
-                                    macd_hist=primary_ind.macd_hist,
-                                    signal_direction=sig.direction,
-                                    signal_status=sig.status,
-                                    confidence_score=sig.confidence_score,
+                            async def _run_pair() -> None:
+                                primary_kl = await self.market_service.get_klines(
+                                    pair.symbol, primary_tf, limit=220
                                 )
-                            )
-                            signals_to_save.append(sig)
+                                confirm_kl = await self.market_service.get_klines(
+                                    pair.symbol, confirm_tf, limit=220
+                                )
+                                primary_ind = compute_indicators(
+                                    pair.symbol, primary_tf, primary_kl.candles
+                                )
+                                confirm_ind = compute_indicators(
+                                    pair.symbol, confirm_tf, confirm_kl.candles
+                                )
+
+                                ctx = AgentContext(
+                                    pair=pair,
+                                    timeframe=primary_tf,
+                                    confirmation_timeframe=confirm_tf,
+                                    klines=primary_kl,
+                                    confirmation_klines=confirm_kl,
+                                    indicators=primary_ind,
+                                    confirmation_indicators=confirm_ind,
+                                    settings=settings,
+                                    open_trades_count=open_trades_count,
+                                )
+
+                                # Emit live 3D office updates on first few pairs & periodic checkpoints
+                                emit_live = idx < 3 or (idx % 10 == 0)
+                                sig = await self.orchestrator.run_pipeline(
+                                    ctx,
+                                    on_agent_update=self._on_agent_update,
+                                    emit_live=emit_live,
+                                )
+                                sig.scan_run_id = scan_run_id
+
+                                price_map[pair.symbol] = primary_ind.close
+                                rows.append(
+                                    ScannerRow(
+                                        rank=pair.rank,
+                                        symbol=pair.symbol,
+                                        timeframe=primary_tf,
+                                        last_price=primary_ind.close,
+                                        price_change_pct_24h=pair.price_change_pct_24h,
+                                        quote_volume_24h=pair.quote_volume_24h,
+                                        trend=ctx.regime,
+                                        rsi=primary_ind.rsi,
+                                        adx=primary_ind.adx,
+                                        macd_hist=primary_ind.macd_hist,
+                                        signal_direction=sig.direction,
+                                        signal_status=sig.status,
+                                        confidence_score=sig.confidence_score,
+                                    )
+                                )
+                                signals_to_save.append(sig)
+
+                            await asyncio.wait_for(_run_pair(), timeout=20.0)
+                        except asyncio.TimeoutError:
+                            logger.warning("Timed out analyzing %s (>20s); skipping", pair.symbol)
                         except Exception as exc:
                             logger.warning("Failed analyzing %s: %s", pair.symbol, exc)
                         finally:
@@ -330,10 +356,14 @@ class AutomatedMarketScanner:
                             )
                         )
 
+                    # Batch-insert signals with a single flush (avoids 100x remote DB round-trips)
+                    persisted_pairs: List[tuple[SignalRecord, SignalDB]] = []
+                    wait_saved = 0
                     for sig in signals_to_save:
-                        # Persist all directional signals and top 15 WAIT evaluations for transparency
-                        if sig.direction == SignalDirection.WAIT and len(approved_signal_ids) > 15:
-                            continue
+                        if sig.direction == SignalDirection.WAIT:
+                            if wait_saved >= 15:
+                                continue
+                            wait_saved += 1
                         sig_row = SignalDB(
                             scan_run_id=scan_run_id,
                             symbol=sig.symbol,
@@ -356,12 +386,13 @@ class AutomatedMarketScanner:
                             created_at=sig.created_at,
                         )
                         session.add(sig_row)
-                        await session.flush()
+                        persisted_pairs.append((sig, sig_row))
 
+                    await session.flush()
+
+                    for sig, sig_row in persisted_pairs:
                         if sig.status == SignalStatus.APPROVED:
                             approved_signal_ids.append(sig_row.id)
-
-                        # Persist agent evaluations for directional signals
                         if sig.direction != SignalDirection.WAIT:
                             for rep in sig.agent_reports:
                                 session.add(

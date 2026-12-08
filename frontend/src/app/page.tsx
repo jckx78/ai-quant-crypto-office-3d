@@ -175,6 +175,15 @@ export default function HomePage() {
     void loadAllPlatformData();
   }, [loadAllPlatformData]);
 
+  // Auto-retry while cloud backend wakes up from sleep (every 6 seconds until connected)
+  useEffect(() => {
+    if (scannerStatus !== null) return;
+    const timer = setInterval(() => {
+      void loadAllPlatformData();
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [scannerStatus, loadAllPlatformData]);
+
   useEffect(() => {
     void loadChartData(selectedSymbol, timeframe);
   }, [selectedSymbol, timeframe, loadChartData]);
@@ -244,6 +253,31 @@ export default function HomePage() {
       ws?.close();
     };
   }, [loadAllPlatformData]);
+
+  const handleScannerControl = async (action: () => Promise<ScannerStatusResponse>) => {
+    setBannerError(null);
+    try {
+      const updated = await action();
+      setScannerStatus(updated);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Scanner command failed");
+    }
+  };
+
+  const handleScanNow = async () => {
+    setBannerError(null);
+    try {
+      const res = await triggerScanNow();
+      setScannerStatus(await getScannerStatus());
+      if (res.status === "already_scanning") {
+        setBannerError("Scan is already running — watch the progress bar below.");
+      }
+    } catch (err) {
+      setBannerError(
+        err instanceof Error ? err.message : "Unable to start scan (backend may be waking up)"
+      );
+    }
+  };
 
   const handleAnalyzeSymbol = async (symbol: string) => {
     setAnalyzingSymbol(symbol);
@@ -349,28 +383,28 @@ export default function HomePage() {
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <button
                 type="button"
-                onClick={() => void startScanner().then(setScannerStatus)}
+                onClick={() => void handleScannerControl(startScanner)}
                 className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 font-semibold text-emerald-300 hover:bg-emerald-500/25"
               >
                 <Play className="h-3.5 w-3.5" /> START
               </button>
               <button
                 type="button"
-                onClick={() => void stopScanner().then(setScannerStatus)}
+                onClick={() => void handleScannerControl(stopScanner)}
                 className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 font-semibold text-rose-300 hover:bg-rose-500/25"
               >
                 <Square className="h-3.5 w-3.5" /> STOP
               </button>
               <button
                 type="button"
-                onClick={() => void pauseScanner().then(setScannerStatus)}
+                onClick={() => void handleScannerControl(pauseScanner)}
                 className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 font-semibold text-amber-300 hover:bg-amber-500/25"
               >
                 <Pause className="h-3.5 w-3.5" /> PAUSE
               </button>
               <button
                 type="button"
-                onClick={() => void resumeScanner().then(setScannerStatus)}
+                onClick={() => void handleScannerControl(resumeScanner)}
                 className="inline-flex items-center gap-1 rounded-lg border border-blue-500/40 bg-blue-500/15 px-2.5 py-1.5 font-semibold text-blue-300 hover:bg-blue-500/25"
               >
                 <RotateCw className="h-3.5 w-3.5" /> RESUME
@@ -378,7 +412,7 @@ export default function HomePage() {
               <button
                 type="button"
                 disabled={scannerStatus?.state === "SCANNING"}
-                onClick={() => void triggerScanNow()}
+                onClick={() => void handleScanNow()}
                 className="inline-flex items-center gap-1 rounded-lg bg-cyberCyan px-3 py-1.5 font-bold text-obsidian hover:brightness-110 disabled:opacity-50"
               >
                 <RefreshCw
